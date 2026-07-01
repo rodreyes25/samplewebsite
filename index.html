@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Document Quality Checker</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+    </style>
+</head>
+<body class="bg-slate-50 min-h-screen flex items-center justify-center p-4 relative">
+
+    <!-- Network Status Indicator -->
+    <div id="networkStatus" class="absolute top-6 right-6 transition-all duration-300"></div>
+
+    <div class="bg-white rounded-xl shadow-lg w-full max-w-md p-8 border border-slate-100">
+        <div class="mb-8 text-center">
+            <h1 class="text-2xl font-bold text-slate-800">Document Checker</h1>
+            <p class="text-sm text-slate-500 mt-2">Upload your file for automated QA</p>
+        </div>
+
+        <form id="uploadForm" class="space-y-6">
+            
+            <div>
+                <label class="block text-sm font-medium text-slate-700 mb-2">Your Email Address</label>
+                <input type="email" id="userEmail" required placeholder="name@domain.gov.ph" class="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all">
+            </div>
+
+            <div>
+                <label class="block text-sm font-medium text-slate-700 mb-2">Document Title / Subject</label>
+                <input type="text" id="docTitle" required placeholder="e.g., Q3 Financial Audit Memo" class="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all">
+            </div>
+
+            <div class="bg-slate-50 border border-slate-200 rounded-lg p-4">
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" id="isRevision" class="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500">
+                    <span class="text-sm font-medium text-slate-700">This is a revision of a previous document</span>
+                </label>
+                <div id="revisionDetails" class="hidden mt-3">
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Original Document ID (e.g., DOC-123456)</label>
+                    <input type="text" id="originalDocId" placeholder="Enter original ID..." class="w-full px-3 py-2 text-sm border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none">
+                </div>
+            </div>
+
+            <div class="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center hover:bg-slate-50 transition-colors cursor-pointer relative" id="dropZone">
+                <input type="file" id="fileInput" required accept=".pdf,.doc,.docx,.txt" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+                <div id="fileDisplay">
+                    <svg class="mx-auto h-12 w-12 text-slate-400 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+                    </svg>
+                    <p class="text-sm text-slate-600 font-medium">Click to upload or drag and drop</p>
+                    <p class="text-xs text-slate-400 mt-1">Word, PDF, or Text files</p>
+                </div>
+            </div>
+
+            <button type="submit" id="submitBtn" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-4 rounded-lg transition-colors flex justify-center items-center gap-2">
+                <span>Evaluate Document</span>
+            </button>
+        </form>
+
+        <div id="statusAlert" class="hidden mt-6 p-4 rounded-lg text-sm border"></div>
+    </div>
+
+    <!-- Mock Environment Check -->
+    <script>
+        if (typeof google === 'undefined') {
+            window.google = {
+                script: {
+                    run: {
+                        withSuccessHandler: function(callback) { this.successCallback = callback; return this; },
+                        withFailureHandler: function(callback) { this.failureCallback = callback; return this; },
+                        processDocument: function() {
+                            // Simulating the timeout error that triggers the polling
+                            setTimeout(() => { if (this.failureCallback) this.failureCallback(new Error("NetworkError: Connection failure due to HTTP 0")); }, 1000);
+                        },
+                        checkDocumentStatus: function() {
+                            // Simulating the polling finding a finished document after a few checks
+                            setTimeout(() => { 
+                                if (this.successCallback) this.successCallback({
+                                    status: 'Complete', 
+                                    type: 'Memorandum', 
+                                    score: 95 
+                                }); 
+                            }, 500);
+                        }
+                    }
+                }
+            };
+        }
+    </script>
+
+    <script>
+        const fileInput = document.getElementById('fileInput');
+        const fileDisplay = document.getElementById('fileDisplay');
+        const uploadForm = document.getElementById('uploadForm');
+        const submitBtn = document.getElementById('submitBtn');
+        const statusAlert = document.getElementById('statusAlert');
+        const networkStatus = document.getElementById('networkStatus');
+        
+        let pollingInterval = null;
+        let currentTrackingId = null;
+
+        // --- Connection Monitoring ---
+        function updateNetworkStatus() {
+            if (navigator.onLine) {
+                networkStatus.innerHTML = `<span class="flex items-center gap-1.5 text-xs font-medium text-green-700 bg-green-100 px-3 py-1.5 rounded-full border border-green-200 shadow-sm"><span class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span> System Online</span>`;
+                if (!submitBtn.classList.contains('processing')) {
+                    submitBtn.disabled = false;
+                    submitBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+                }
+            } else {
+                networkStatus.innerHTML = `<span class="flex items-center gap-1.5 text-xs font-medium text-red-700 bg-red-100 px-3 py-1.5 rounded-full border border-red-200 shadow-sm"><span class="w-2 h-2 rounded-full bg-red-500"></span> Offline - Check Connection</span>`;
+                submitBtn.disabled = true;
+                submitBtn.classList.add('opacity-50', 'cursor-not-allowed');
+            }
+        }
+
+        window.addEventListener('online', updateNetworkStatus);
+        window.addEventListener('offline', updateNetworkStatus);
+        updateNetworkStatus(); 
+        // -----------------------------
+
+        // Toggle Revision Field
+        const isRevisionCheckbox = document.getElementById('isRevision');
+        const revisionDetails = document.getElementById('revisionDetails');
+        const originalDocIdInput = document.getElementById('originalDocId');
+
+        isRevisionCheckbox.addEventListener('change', (e) => {
+            if (e.target.checked) {
+                revisionDetails.classList.remove('hidden');
+                originalDocIdInput.setAttribute('required', 'true');
+            } else {
+                revisionDetails.classList.add('hidden');
+                originalDocIdInput.removeAttribute('required');
+                originalDocIdInput.value = '';
+            }
+        });
+
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files.length > 0) {
+                const fileName = e.target.files[0].name;
+                fileDisplay.innerHTML = `<p class="text-sm font-medium text-blue-600 truncate px-4">${fileName}</p>`;
+            }
+        });
+
+        uploadForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            
+            if (!navigator.onLine) {
+                alert("You are currently offline. Please reconnect to submit documents.");
+                return;
+            }
+
+            const file = fileInput.files[0];
+            const email = document.getElementById('userEmail').value;
+            const title = document.getElementById('docTitle').value;
+            const originalDocId = document.getElementById('originalDocId').value;
+            
+            if (!file || !email || !title) return;
+
+            // Generate a unique tracking ID for this specific upload
+            currentTrackingId = 'TRK-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
+
+            // UI Loading state
+            submitBtn.disabled = true;
+            submitBtn.classList.add('processing');
+            submitBtn.innerHTML = `
+                <svg class="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                Evaluating...
+            `;
+            statusAlert.classList.add('hidden');
+
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                const base64Data = event.target.result.split(',')[1];
+                
+                // Pass the new fields to the backend
+                google.script.run
+                    .withSuccessHandler(onSuccess)
+                    .withFailureHandler(onFailure)
+                    .processDocument(base64Data, file.name, file.type, email, currentTrackingId, title, originalDocId);
+            };
+            reader.readAsDataURL(file);
+        });
+
+        function onSuccess(response) {
+            resetButton();
+            statusAlert.className = 'mt-6 p-4 rounded-lg text-sm border'; 
+            
+            if (response.success) {
+                showSuccessMessage(response.type, response.score);
+            } else {
+                onFailure(response.error);
+            }
+        }
+
+        function onFailure(error) {
+            const errorString = String(error);
+            statusAlert.className = 'mt-6 p-4 rounded-lg text-sm border';
+            
+            if (errorString.includes('HTTP 0') || errorString.includes('NetworkError')) {
+                // The connection dropped but the backend is likely still working. Start polling.
+                statusAlert.classList.add('bg-blue-50', 'text-blue-800', 'border-blue-200');
+                statusAlert.innerHTML = `
+                    <div class="font-bold mb-1 flex items-center gap-2">
+                        <svg class="animate-spin h-4 w-4 text-blue-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                        AI is still processing...
+                    </div>
+                    The document is large and the AI needs more time. Please leave this page open, checking status automatically.
+                `;
+                
+                // Poll the backend every 5 seconds
+                if (!pollingInterval) {
+                    pollingInterval = setInterval(pollBackendStatus, 5000);
+                }
+            } else {
+                // An actual script failure occurred
+                resetButton();
+                statusAlert.classList.add('bg-red-50', 'text-red-700', 'border-red-200');
+                statusAlert.innerHTML = `<div class="font-bold mb-1">Error</div>${error || "Something went wrong during processing."}`;
+            }
+        }
+
+        function pollBackendStatus() {
+            if (!currentTrackingId) return;
+            
+            google.script.run
+                .withSuccessHandler((response) => {
+                    if (response.status === 'Complete') {
+                        clearInterval(pollingInterval);
+                        pollingInterval = null;
+                        resetButton();
+                        showSuccessMessage(response.type, response.score);
+                    } else if (response.status === 'Failed') {
+                        clearInterval(pollingInterval);
+                        pollingInterval = null;
+                        resetButton();
+                        statusAlert.className = 'mt-6 p-4 rounded-lg text-sm border bg-red-50 text-red-700 border-red-200';
+                        statusAlert.innerHTML = `<div class="font-bold mb-1">Processing Failed</div>The backend encountered an error: ${response.error}`;
+                    }
+                    // If response.status is 'Processing' or 'Not Found', we just let the interval run again
+                })
+                .withFailureHandler((err) => {
+                    // Ignore transient network errors during polling
+                    console.log("Polling check failed, will try again: ", err);
+                })
+                .checkDocumentStatus(currentTrackingId);
+        }
+
+        function showSuccessMessage(type, score) {
+            statusAlert.className = 'mt-6 p-4 rounded-lg text-sm border bg-green-50 text-green-700 border-green-200';
+            statusAlert.innerHTML = `
+                <div class="font-bold mb-1">Upload & Evaluation Successful</div>
+                Detected Type: ${type}<br>
+                AI Score: ${score}/100<br>
+                <span class="text-xs mt-2 block">Your supervisor has been notified.</span>
+            `;
+            resetForm();
+        }
+
+        function resetButton() {
+            submitBtn.disabled = false;
+            submitBtn.classList.remove('processing');
+            submitBtn.innerHTML = `Evaluate Document`;
+        }
+
+        function resetForm() {
+            uploadForm.reset();
+            currentTrackingId = null;
+            fileDisplay.innerHTML = `
+                <svg class="mx-auto h-12 w-12 text-slate-400 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+                </svg>
+                <p class="text-sm text-slate-600 font-medium">Click to upload or drag and drop</p>
+            `;
+        }
+    </script>
+</body>
+</html>
